@@ -109,18 +109,50 @@ def check_eplus(now: str, send_test: bool = False) -> None:
 
     for art in articles:
         prm_match = re.search(r"P3=0156:P21=(\d+)", art)
-        if not prm_match:
+        if not prm_match and not ("20261217-" in art and "夏川椎菜" in art):
             continue
-        p21 = prm_match.group(1)
+        p21 = prm_match.group(1) if prm_match else "unknown"
         date_m = re.search(r'block-ticket-article__date">(.*?)</span>', art)
         time_m = re.search(r'block-ticket-fixed__time">(.*?)</span>', art)
         title_m = re.search(r'block-ticket-article__title">(.*?)</span>', art)
-        statuses = [
-            s.strip()
-            for s in re.findall(r'ticket-status__item[^>]*>(.*?)</span>', art)
-            if s.strip()
-        ]
-        status_str = " / ".join(statuses) if statuses else "未知"
+
+        sections = re.findall(
+            r'<section class="block-ticket[^"]*">.*?</section>', art, re.S
+        )
+        section_statuses = []
+        is_available = False
+
+        if sections:
+            for sec in sections:
+                sec_items = [
+                    s.strip()
+                    for s in re.findall(r'ticket-status__item[^>]*>(.*?)</span>', sec)
+                    if s.strip()
+                ]
+                sec_status = " / ".join(sec_items) if sec_items else "未知"
+                section_statuses.append(sec_status)
+                if (
+                    any(k in sec_status for k in ("受付中", "残りわずか", "空席"))
+                    and not any(
+                        k in sec_status for k in ("予定枚数終了", "受付終了", "終了")
+                    )
+                ):
+                    is_available = True
+            status_str = " | ".join(section_statuses)
+        else:
+            statuses = [
+                s.strip()
+                for s in re.findall(r'ticket-status__item[^>]*>(.*?)</span>', art)
+                if s.strip()
+            ]
+            status_str = " / ".join(statuses) if statuses else "未知"
+            if (
+                any(k in status_str for k in ("受付中", "残りわずか", "空席"))
+                and not any(
+                    k in status_str for k in ("予定枚数終了", "受付終了", "終了")
+                )
+            ):
+                is_available = True
 
         date_str = date_m.group(1).strip() if date_m else ""
         time_str = time_m.group(1).strip() if time_m else ""
@@ -134,7 +166,7 @@ def check_eplus(now: str, send_test: bool = False) -> None:
         all_lines.append(line)
 
         # 午場 (16:30) 與 夜場 (19:30) 只要任一場有票都通知
-        if "受付中" in status_str or "予定枚数終了" not in status_str:
+        if is_available:
             available_lines.append(line)
 
     if available_lines:
@@ -273,8 +305,5 @@ def check_all(send_test: bool = False) -> None:
 
 
 if __name__ == "__main__":
-    is_manual_test = os.environ.get("GITHUB_EVENT_NAME") in (
-        "workflow_dispatch",
-        "push",
-    )
+    is_manual_test = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
     check_all(send_test=is_manual_test)
